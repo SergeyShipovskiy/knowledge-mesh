@@ -2,7 +2,7 @@
  * Knowledge Mesh self-diagnostics: `pnpm doctor`
  * Checks every moving part and prints a one-screen health report.
  */
-import { execSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -175,9 +175,39 @@ if (os.platform() === "darwin") {
       const pid = line.trim().split(/\s+/)[0];
       ok(`service ${svc}`, pid !== "-" ? `running (pid ${pid})` : "loaded (on schedule)");
     } else {
-      bad(`service ${svc}`, "not loaded — see scripts/install.sh");
+      bad(`service ${svc}`, svc === "backup"
+        ? "not loaded - check the backup LaunchAgent in ~/Library/LaunchAgents"
+        : "not loaded - see scripts/install.sh");
     }
   }
+
+  // Anything that names a node/pnpm path directly breaks on the next Node upgrade, and a bare
+  // `pnpm` is not on launchd's PATH at login. Only scripts/run.sh survives both.
+  const launcher = path.join(import.meta.dirname, "run.sh");
+  const agents = path.join(os.homedir(), "Library/LaunchAgents");
+  const issues: string[] = [];
+  for (const f of fs.existsSync(agents) ? fs.readdirSync(agents) : []) {
+    if (!/^com\.knowledge-mesh\..+\.plist$/.test(f)) continue;
+    try {
+      const prog = execFileSync("plutil", ["-extract", "ProgramArguments.0", "raw", "-o", "-", path.join(agents, f)],
+        { encoding: "utf8", stdio: "pipe" }).trim();
+      if (prog === launcher) continue;
+      const svc = f.slice("com.knowledge-mesh.".length, -".plist".length);
+      issues.push(["api", "watcher", "extract"].includes(svc)
+        ? `${svc}: reinstall launchd services with scripts/install.sh`
+        : `${f}: adapt ProgramArguments to use ${launcher} and reload the job`);
+    } catch {
+      issues.push(`${f}: cannot read ProgramArguments[0]`);
+    }
+  }
+  try {
+    const mcp = JSON.parse(fs.readFileSync(path.join(os.homedir(), ".claude.json"), "utf8")).mcpServers?.["knowledge-mesh"];
+    if (mcp && mcp.command !== launcher) issues.push("MCP: re-register with scripts/install.sh");
+  } catch { /* no Claude Code config */ }
+  const nvmrc = fs.readFileSync(path.join(import.meta.dirname, "..", ".nvmrc"), "utf8").trim();
+  issues.length
+    ? bad("service launcher", issues.join("; "))
+    : ok("service launcher", `no launcher mismatches detected (Node target: ${nvmrc})`);
 }
 
 // ── Backups ──────────────────────────────────────────────────────
