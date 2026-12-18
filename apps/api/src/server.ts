@@ -11,6 +11,7 @@ import {
 } from "@knowledge-mesh/shared";
 import { searchChunks, entityContextForDocuments, similarNotes } from "./search.js";
 import { writeAgentNote } from "./vaultWrite.js";
+import { readPendingNote } from "./pendingNote.js";
 import { assertKind } from "./validate.js";
 import { resolveEntity, neighborhood, impact } from "./graph.js";
 import { updateNote, undoLastEdit, noteHistory } from "./noteEdit.js";
@@ -178,14 +179,17 @@ app.get<{ Querystring: { path?: string; name?: string } }>(
         "SELECT id, path, title, content, frontmatter, updated_at FROM documents WHERE path = $1",
         [notePath]
       );
-      doc =
-        exact.rows[0] ??
-        (
+      doc = exact.rows[0];
+      if (!doc) {
+        const pending = await readPendingNote(config.vaultPath, notePath);
+        if (pending) return pending;
+        doc = (
           await pool.query(
             "SELECT id, path, title, content, frontmatter, updated_at FROM documents WHERE path ILIKE '%' || $1 || '%' ORDER BY path LIMIT 1",
             [notePath]
           )
         ).rows[0];
+      }
     } else {
       const byTitle = await pool.query(
         `SELECT id, path, title, content, frontmatter, updated_at FROM documents
