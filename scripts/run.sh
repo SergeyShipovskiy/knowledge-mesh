@@ -43,4 +43,8 @@ command -v pnpm >/dev/null 2>&1 ||
 # the packageManager field of the cwd's package.json, not --dir, and refuses to run inside a
 # yarn project, so the cwd must be this repo.
 cd "$REPO_DIR"
+# MCP reserves stdout for JSON-RPC, including during nested pnpm scripts.
+if [ "${1:-}" = mcp ]; then
+  set -- --silent "$@"
+fi
 exec pnpm --dir "$REPO_DIR" "$@"
